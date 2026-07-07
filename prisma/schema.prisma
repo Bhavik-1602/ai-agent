@@ -1,0 +1,119 @@
+datasource db {
+  provider  = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum SenderType {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model Profile {
+  id            String         @id @db.Uuid
+  email         String         @unique
+  displayName   String?        @map("display_name")
+  avatarUrl     String?        @map("avatar_url")
+  role          Role           @default(USER)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  
+  conversations Conversation[]
+  memories      Memory[]
+  files         UploadedFile[]
+  logs          AiLog[]
+
+  @@map("profiles")
+}
+
+model Conversation {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  title     String
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  profile  Profile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@map("conversations")
+}
+
+model Message {
+  id             String          @id @default(uuid()) @db.Uuid
+  conversationId String          @map("conversation_id") @db.Uuid
+  senderType     SenderType      @map("sender_type")
+  content        String
+  tokenCount     Int?            @map("token_count")
+  createdAt      DateTime        @default(now()) @map("created_at")
+
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  toolExecutions ToolExecution[]
+
+  @@map("messages")
+}
+
+model ToolExecution {
+  id          String   @id @default(uuid()) @db.Uuid
+  messageId   String   @map("message_id") @db.Uuid
+  toolName    String   @map("tool_name")
+  toolInput   String   @map("tool_input") // JSON string
+  toolOutput  String?  @map("tool_output") // JSON string
+  status      String   // "SUCCESS" | "FAILED" | "RUNNING"
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  message     Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@map("tool_executions")
+}
+
+model Memory {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  content   String
+  // Unsupported type to support pgvector embeddings (e.g. 1536 dimensions for text-embedding-3-small)
+  embedding Unsupported("vector(1536)")?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  profile   Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("memories")
+}
+
+model UploadedFile {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  fileName  String   @map("file_name")
+  fileType  String   @map("file_type")
+  filePath  String   @map("file_path")
+  size      Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  profile   Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("uploaded_files")
+}
+
+model AiLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String?  @map("user_id") @db.Uuid
+  promptTokens     Int      @map("prompt_tokens")
+  completionTokens Int      @map("completion_tokens")
+  totalTokens      Int      @map("total_tokens")
+  model            String
+  cost             Float
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  profile          Profile? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("ai_logs")
+}
