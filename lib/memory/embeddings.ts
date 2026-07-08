@@ -31,11 +31,11 @@
  *   the embedding column.
  */
 
-import { getOpenAIClient } from '@/lib/openai/client';
+import { getGeminiClient } from '@/lib/gemini/client';
 import { prisma } from '@/lib/prisma';
 
-/** The embedding model to use — 1536 dimensions, fast & cheap */
-const EMBEDDING_MODEL = 'text-embedding-3-small';
+/** The embedding model to use — 768 dimensions */
+const EMBEDDING_MODEL = 'gemini-embedding-001';
 
 /** Maximum number of memories to retrieve per query */
 const MAX_MEMORIES = 5;
@@ -46,16 +46,19 @@ const MIN_SIMILARITY = 0.75;
 /**
  * generateEmbedding
  *
- * Converts a string of text into a 1536-dimension float array.
- * OpenAI normalizes these embeddings, so cosine similarity is equivalent
- * to the dot product — pgvector uses this for `<=>` (cosine distance).
+ * Converts a string of text into a 768-dimension float array.
  */
 export async function generateEmbedding(text: string): Promise<number[]> {
-  const response = await getOpenAIClient().embeddings.create({
+  const response = await getGeminiClient().models.embedContent({
     model: EMBEDDING_MODEL,
-    input: text.replace(/\n/g, ' '), // Normalize whitespace for better embeddings
+    contents: text.replace(/\n/g, ' '),
   });
-  return response.data[0].embedding;
+  
+  const values = response.embeddings?.[0]?.values;
+  if (!values) {
+    throw new Error('Failed to generate embedding values from Gemini');
+  }
+  return values;
 }
 
 /**

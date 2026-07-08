@@ -36,7 +36,26 @@ export default async function DashboardLayout({
     redirect('/login');
   }
 
-  // 3. Fetch conversations from the database.
+  // 3. Ensure a profile row exists for this user.
+  //    Supabase Auth creates users in auth.users, but our app uses a separate
+  //    profiles table (with FK constraints). We upsert so first-time users
+  //    always have a profile row before any DB queries run.
+  try {
+    await prisma.profile.upsert({
+      where: { id: user.id },
+      update: { email: user.email ?? '' },
+      create: {
+        id: user.id,
+        email: user.email ?? '',
+        displayName: user.user_metadata?.full_name as string ?? null,
+        avatarUrl: user.user_metadata?.avatar_url as string ?? null,
+      },
+    });
+  } catch {
+    // Non-critical: profile creation may fail if DB is not connected yet
+  }
+
+  // 4. Fetch conversations from the database.
   //    We only need id, title, and timestamps for the sidebar list.
   //    When DB is not connected yet, we gracefully fall back to an empty array.
   let conversations: Conversation[] = [];

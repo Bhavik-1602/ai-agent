@@ -44,7 +44,7 @@ export function ChatWindow({ conversation, initialMessages = [] }: ChatWindowPro
 
   // Auto-scroll to bottom when messages change
   React.useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    bottomRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [messages]);
 
   const handleSend = async (content: string) => {
@@ -216,14 +216,14 @@ export function ChatWindow({ conversation, initialMessages = [] }: ChatWindowPro
       </div>
 
       {/* Messages */}
-      <ScrollArea className="flex-1">
+      <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl py-4">
           {messages.map((message) => (
             <MessageBubble key={message.id} message={message} />
           ))}
           <div ref={bottomRef} />
         </div>
-      </ScrollArea>
+      </div>
 
       {/* Input */}
       <MessageInput onSend={handleSend} isLoading={isLoading} onStop={handleStop} />

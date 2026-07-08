@@ -18,13 +18,13 @@
  */
 
 import type { AgentTool, ToolExecutionResult } from './types';
-import type { ChatCompletionTool } from 'openai/resources/chat/completions';
 
 // ─── Import all tool implementations ───────────────────────────────────────────
 import { calculatorTool } from './implementations/calculator';
 import { getCurrentTimeTool } from './implementations/get-current-time';
 import { webSearchTool } from './implementations/web-search';
 import { createNoteTool, readNotesTool } from './implementations/notes';
+import { generateImageTool } from './implementations/generate-image';
 
 // ─── Register all tools ────────────────────────────────────────────────────────
 const TOOLS: AgentTool[] = [
@@ -33,20 +33,20 @@ const TOOLS: AgentTool[] = [
   webSearchTool,
   createNoteTool,
   readNotesTool,
+  generateImageTool,
 ];
 
 // Build a lookup map for O(1) tool access by name
 const toolMap = new Map<string, AgentTool>();
 for (const tool of TOOLS) {
-  const name = (tool.definition as any).function.name;
+  const name = tool.definition.function.name;
   toolMap.set(name, tool);
 }
 
 /**
- * Returns all tool definitions in OpenAI's expected format.
- * This array is passed directly to `tools` in the chat completions call.
+ * Returns all tool definitions.
  */
-export function getToolDefinitions(): ChatCompletionTool[] {
+export function getToolDefinitions(): any[] {
   return TOOLS.map((t) => t.definition);
 }
 

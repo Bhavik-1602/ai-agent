@@ -11,14 +11,39 @@
  * Key decisions:
  *   - react-markdown: Safely renders Markdown as React elements (not dangerouslySetInnerHTML).
  *   - remark-gfm: Adds GitHub-Flavored Markdown (tables, checkboxes, strikethrough).
- *   - react-syntax-highlighter: Renders beautiful code blocks with language-specific colors.
+ *   - PrismLight: Tree-shakeable Prism build that does NOT inject <script> tags (fixes React 19 warning).
  */
 
 import * as React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { oneDark } from 'react-syntax-highlighter/dist/cjs/styles/prism';
+
+// Register only the languages we actually need (tree-shaking)
+import tsx from 'react-syntax-highlighter/dist/cjs/languages/prism/tsx';
+import typescript from 'react-syntax-highlighter/dist/cjs/languages/prism/typescript';
+import javascript from 'react-syntax-highlighter/dist/cjs/languages/prism/javascript';
+import jsx from 'react-syntax-highlighter/dist/cjs/languages/prism/jsx';
+import python from 'react-syntax-highlighter/dist/cjs/languages/prism/python';
+import bash from 'react-syntax-highlighter/dist/cjs/languages/prism/bash';
+import json from 'react-syntax-highlighter/dist/cjs/languages/prism/json';
+import sql from 'react-syntax-highlighter/dist/cjs/languages/prism/sql';
+import css from 'react-syntax-highlighter/dist/cjs/languages/prism/css';
+import markdown from 'react-syntax-highlighter/dist/cjs/languages/prism/markdown';
+
+SyntaxHighlighter.registerLanguage('tsx', tsx);
+SyntaxHighlighter.registerLanguage('typescript', typescript);
+SyntaxHighlighter.registerLanguage('javascript', javascript);
+SyntaxHighlighter.registerLanguage('jsx', jsx);
+SyntaxHighlighter.registerLanguage('python', python);
+SyntaxHighlighter.registerLanguage('bash', bash);
+SyntaxHighlighter.registerLanguage('shell', bash);
+SyntaxHighlighter.registerLanguage('json', json);
+SyntaxHighlighter.registerLanguage('sql', sql);
+SyntaxHighlighter.registerLanguage('css', css);
+SyntaxHighlighter.registerLanguage('markdown', markdown);
+
 import { Bot, User, Copy, Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/types/chat';
@@ -67,6 +92,7 @@ function CodeBlock({
         style={oneDark}
         language={language}
         PreTag="div"
+        useInlineStyles={true}
         customStyle={{ margin: 0, borderRadius: 0, fontSize: '0.85rem' }}
       >
         {code}

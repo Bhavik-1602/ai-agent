@@ -33,7 +33,7 @@
  *   Next conversation has richer context ♻️
  */
 
-import { getOpenAIClient } from '@/lib/openai/client';
+import { getGeminiClient } from '@/lib/gemini/client';
 import { storeMemory, searchSimilarMemories } from '@/lib/memory/embeddings';
 
 /**
@@ -66,7 +66,7 @@ export async function buildMemoryContext(
 /**
  * extractAndStoreMemory
  *
- * After a conversation exchange, uses GPT to identify any new long-term
+ * After a conversation exchange, uses Gemini to identify any new long-term
  * facts about the user that are worth remembering. Each fact is stored
  * as an independent memory with a vector embedding.
  *
@@ -98,26 +98,29 @@ export async function extractAndStoreMemory(
 - Only extract PERSONAL facts about the user (name, role, skills, preferences, goals, projects)
 - Do NOT extract general knowledge, code snippets, or temporary context
 - Each fact must be a single, self-contained sentence starting with "The user..."
-- Return ONLY a JSON array of fact strings. If nothing is worth remembering, return []
+- Return ONLY a JSON object containing a "facts" key with an array of fact strings, e.g. {"facts": ["The user's name is Bhavik"]}
+- If nothing is worth remembering, return {"facts": []}
 - Maximum 3 facts per exchange
 
 ## Conversation Exchange:
 User: ${userMessage.slice(0, 500)}
 AI: ${aiResponse.slice(0, 500)}
 
-## Output (JSON array only):`;
+## Output (JSON only):`;
 
-    const response = await getOpenAIClient().chat.completions.create({
-      model: 'gpt-4o-mini',
-      messages: [{ role: 'user', content: extractionPrompt }],
-      temperature: 0,
-      max_tokens: 256,
-      response_format: { type: 'json_object' },
+    const response = await getGeminiClient().models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: extractionPrompt,
+      config: {
+        responseMimeType: 'application/json',
+        temperature: 0,
+        maxOutputTokens: 256,
+      },
     });
 
-    const raw = response.choices[0]?.message?.content ?? '{"facts":[]}';
+    const raw = response.text ?? '{"facts":[]}';
 
-    // Parse the response — GPT may return { "facts": [...] } or just [...]
+    // Parse the response — expects { "facts": [...] }
     let facts: string[] = [];
     try {
       const parsed = JSON.parse(raw);

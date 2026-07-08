@@ -24,6 +24,8 @@ model Profile {
   displayName   String?        @map("display_name")
   avatarUrl     String?        @map("avatar_url")
   role          Role           @default(USER)
+  activeProvider String        @default("gemini") @map("active_provider")
+  activeModel    String        @default("gemini-2.5-flash") @map("active_model")
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
   
@@ -80,8 +82,8 @@ model Memory {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @map("user_id") @db.Uuid
   content   String
-  // Unsupported type to support pgvector embeddings (e.g. 1536 dimensions for text-embedding-3-small)
-  embedding Unsupported("vector(1536)")?
+  // Unsupported type to support pgvector embeddings (e.g. 768 dimensions for text-embedding-004)
+  embedding Unsupported("vector(768)")?
   createdAt DateTime @default(now()) @map("created_at")
 
   profile   Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)

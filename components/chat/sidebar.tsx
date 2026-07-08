@@ -17,11 +17,10 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
-import { MessageSquarePlus, LogOut, Bot, Trash2 } from 'lucide-react';
+import { MessageSquarePlus, LogOut, Bot, Trash2, Settings } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { Conversation } from '@/types/chat';
@@ -42,6 +41,33 @@ export function Sidebar({ conversations }: SidebarProps) {
     await supabase.auth.signOut();
     router.push('/login');
     router.refresh();
+  };
+
+  // Delete a conversation and update navigation
+  const handleDeleteConversation = async (e: React.MouseEvent, conversationId: string, isActive: boolean) => {
+    e.preventDefault();
+    e.stopPropagation(); // Prevent navigating to the conversation link
+    
+    if (!confirm('Are you sure you want to delete this conversation?')) return;
+
+    try {
+      const res = await fetch(`/api/chat/${conversationId}`, {
+        method: 'DELETE',
+      });
+
+      if (res.ok) {
+        if (isActive) {
+          router.push('/');
+        } else {
+          router.refresh();
+        }
+      } else {
+        alert('Failed to delete conversation.');
+      }
+    } catch (err) {
+      console.error('[sidebar] Failed to delete conversation:', err);
+      alert('An error occurred while deleting the conversation.');
+    }
   };
 
   return (
@@ -70,7 +96,7 @@ export function Sidebar({ conversations }: SidebarProps) {
       </div>
 
       {/* Conversation List */}
-      <ScrollArea className="flex-1 px-2 py-2">
+      <div className="flex-1 overflow-y-auto px-2 py-2">
         <div className="space-y-0.5">
           {conversations.length === 0 ? (
             <p className="px-3 py-8 text-center text-xs text-sidebar-foreground/50">
@@ -94,10 +120,7 @@ export function Sidebar({ conversations }: SidebarProps) {
                   <Tooltip>
                     <TooltipTrigger
                       className="absolute right-1 hidden rounded p-1 text-sidebar-foreground/40 hover:text-destructive group-hover:flex cursor-pointer transition-colors"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        // Delete handler will be wired in Step 4.4
-                      }}
+                      onClick={(e) => handleDeleteConversation(e, conversation.id, isActive)}
                       aria-label="Delete conversation"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -109,7 +132,7 @@ export function Sidebar({ conversations }: SidebarProps) {
             })
           )}
         </div>
-      </ScrollArea>
+      </div>
 
       {/* Footer: User & Logout */}
       <div className="border-t border-sidebar-border p-3">
@@ -119,8 +142,18 @@ export function Sidebar({ conversations }: SidebarProps) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-sidebar-foreground">AI Assistant</p>
-            <p className="truncate text-[10px] text-sidebar-foreground/50">Powered by OpenAI</p>
+            <p className="truncate text-[10px] text-sidebar-foreground/50">Powered by Gemini</p>
           </div>
+          <Tooltip>
+            <TooltipTrigger
+              className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors"
+              onClick={() => router.push('/settings')}
+              aria-label="Settings"
+            >
+              <Settings className="h-4 w-4" />
+            </TooltipTrigger>
+            <TooltipContent side="right">Settings</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger
               className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-foreground/60 hover:text-destructive hover:bg-transparent transition-colors"

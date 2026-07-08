@@ -139,7 +139,7 @@ export default async function AdminPage() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight">System Metrics</h1>
         <p className="text-sm text-muted-foreground">
-          Real-time analysis, database diagnostics, and OpenAI token consumption.
+          Real-time analysis, database diagnostics, and Gemini token consumption.
         </p>
       </div>
 
@@ -226,7 +226,7 @@ export default async function AdminPage() {
               </div>
               <div className="flex justify-between">
                 <span>Memory Embeddings Vector Dim</span>
-                <span className="font-semibold text-muted-foreground">1536 (OpenAI)</span>
+                <span className="font-semibold text-muted-foreground">768 (Gemini)</span>
               </div>
             </div>
           </div>
@@ -241,7 +241,7 @@ export default async function AdminPage() {
         <div className="p-6">
           <h2 className="font-semibold">AI API Query Audit Logs</h2>
           <p className="text-xs text-muted-foreground">
-            Audit logs tracking OpenAI model requests, token costs, and user emails.
+            Audit logs tracking Gemini model requests, token costs, and user emails.
           </p>
         </div>
         <div className="overflow-x-auto border-t border-border">

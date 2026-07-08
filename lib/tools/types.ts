@@ -27,7 +27,6 @@
  * to call, OBSERVE the result, and DECIDE what to do next.
  */
 
-import type { ChatCompletionTool } from 'openai/resources/chat/completions';
 
 /**
  * A tool definition that registers with our tool system.
@@ -35,16 +34,30 @@ import type { ChatCompletionTool } from 'openai/resources/chat/completions';
  *   - metadata (name, description, JSON schema for parameters)
  *   - execute() function that runs the actual tool logic
  */
+/**
+ * A tool definition that registers with our tool system.
+ */
 export interface AgentTool {
-  /** The OpenAI-compatible tool definition (sent to the API) */
-  definition: ChatCompletionTool;
+  /** The tool definition (specifying name, description, parameters schema) */
+  definition: {
+    type: 'function';
+    function: {
+      name: string;
+      description: string;
+      parameters: {
+        type: string;
+        properties: Record<string, any>;
+        required?: string[];
+      };
+    };
+  };
 
   /**
    * Execute the tool with the parsed arguments.
-   * @param args - The arguments object parsed from OpenAI's JSON output.
-   * @returns The tool result as a string (will be sent back to OpenAI).
+   * @param args - The arguments object parsed from Gemini's output.
+   * @returns The tool result as a string.
    */
-  execute: (args: Record<string, unknown>) => Promise<string>;
+  execute: (args: Record<string, any>) => Promise<string>;
 }
 
 /**

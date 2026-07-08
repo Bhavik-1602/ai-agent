@@ -10,7 +10,7 @@
  */
 
 import * as React from 'react';
-import { Send, Square } from 'lucide-react';
+import { Send, Square, Mic, MicOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { FileUploader } from '@/components/chat/file-uploader';
@@ -24,6 +24,76 @@ interface MessageInputProps {
 export function MessageInput({ onSend, isLoading, onStop }: MessageInputProps) {
   const [input, setInput] = React.useState('');
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+
+  const [isListening, setIsListening] = React.useState(false);
+  const [isSpeechSupported, setIsSpeechSupported] = React.useState(false);
+  const recognitionRef = React.useRef<any>(null);
+
+  React.useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const SpeechRecognition =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRecognition) {
+        setIsSpeechSupported(true);
+        const recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+
+        recognition.onresult = (event: any) => {
+          let finalTranscript = '';
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+              finalTranscript += event.results[i][0].transcript;
+            }
+          }
+          if (finalTranscript) {
+            setInput((prev) => {
+              const spacing = prev && !prev.endsWith(' ') ? ' ' : '';
+              return `${prev}${spacing}${finalTranscript}`;
+            });
+            // Focus and trigger height resize
+            setTimeout(() => {
+              if (textareaRef.current) {
+                textareaRef.current.focus();
+                textareaRef.current.style.height = 'auto';
+                textareaRef.current.style.height = `${Math.min(
+                  textareaRef.current.scrollHeight,
+                  200
+                )}px`;
+              }
+            }, 50);
+          }
+        };
+
+        recognition.onerror = (event: any) => {
+          console.error('[SpeechRecognition] Error:', event.error);
+          setIsListening(false);
+        };
+
+        recognition.onend = () => {
+          setIsListening(false);
+        };
+
+        recognitionRef.current = recognition;
+      }
+    }
+  }, []);
+
+  const toggleListening = () => {
+    if (!recognitionRef.current) return;
+
+    if (isListening) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+    } else {
+      try {
+        recognitionRef.current.start();
+        setIsListening(true);
+      } catch (err) {
+        console.error('[SpeechRecognition] Start failed:', err);
+      }
+    }
+  };
 
   // Auto-resize textarea height based on content (max 200px)
   React.useEffect(() => {
@@ -84,6 +154,22 @@ export function MessageInput({ onSend, isLoading, onStop }: MessageInputProps) {
             )}
             aria-label="Message input"
           />
+          {/* Microphone Voice Button */}
+          {isSpeechSupported && (
+            <button
+              type="button"
+              onClick={toggleListening}
+              className={cn(
+                'absolute right-3 bottom-2 flex h-7.5 w-7.5 cursor-pointer items-center justify-center rounded-lg transition-all',
+                isListening
+                  ? 'bg-red-500 text-white animate-pulse'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
+              title={isListening ? 'Stop listening' : 'Start voice input'}
+            >
+              {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </button>
+          )}
         </div>
 
         {/* Send / Stop button */}

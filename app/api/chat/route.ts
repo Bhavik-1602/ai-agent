@@ -1,31 +1,17 @@
 /**
  * app/api/chat/route.ts
  *
- * Fully autonomous AI Agent with Tool Calling (Function Calling) loop.
- *
- * What it does:
- *   1. Authenticates the user.
- *   2. Validates request body and fetches/creates conversation.
- *   3. Enters the Agent loop (max 5 iterations):
- *      a. Calls OpenAI with dynamic tool definitions.
- *      b. Streams normal text response to client.
- *      c. If OpenAI outputs a tool_call, accumulates arguments.
- *      d. Executes tool locally, logs it in database, streams markdown notification.
- *      e. Appends assistant tool_call + tool result to message history.
- *      f. Repeats loop until OpenAI responds with pure text.
- *   4. Saves the complete assistant response (including tool logs) to the DB.
- *   5. Triggers long-term memory extraction asynchronously.
+ * Fully autonomous AI Agent supporting Multi-Provider AI Architecture (Gemini & Ollama).
  */
 
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
-import { getOpenAIClient } from '@/lib/openai/client';
-import { SYSTEM_PROMPT } from '@/lib/openai/system-prompt';
+import { aiManager } from '@/lib/ai/manager';
+import { SYSTEM_PROMPT } from '@/lib/gemini/system-prompt';
 import { prisma } from '@/lib/prisma';
 import { buildMemoryContext, extractAndStoreMemory } from '@/lib/memory/memory-manager';
 import { getToolDefinitions, executeTool } from '@/lib/tools/registry';
-import type { ChatMessage } from '@/types/chat';
-import type { ChatCompletionMessageParam, ChatCompletionChunk } from 'openai/resources/chat/completions';
+import { UnifiedMessage, UnifiedFunctionCall, UnifiedFunctionResponse } from '@/lib/ai/types';
 
 export const runtime = 'nodejs';
 
@@ -79,8 +65,26 @@ export async function POST(request: Request) {
 
   // ─── 3. Create or Retrieve Conversation ─────────────────────────────────────
   let conversationId = existingConversationId;
+  let activeProvider = 'gemini';
+  let activeModel = 'gemini-2.5-flash';
+  console.log('Provider:', activeProvider);
+  console.log('Model:', activeModel);
 
   try {
+    // Ensure profile row exists for first-time users
+    const profile = await prisma.profile.upsert({
+      where: { id: user.id },
+      update: { email: user.email ?? '' },
+      create: {
+        id: user.id,
+        email: user.email ?? '',
+        displayName: (user.user_metadata?.full_name as string) ?? null,
+        avatarUrl: (user.user_metadata?.avatar_url as string) ?? null,
+      },
+    });
+    activeProvider = profile.activeProvider;
+    activeModel = profile.activeModel;
+
     if (!conversationId) {
       const conversation = await prisma.conversation.create({
         data: {
@@ -113,30 +117,67 @@ export async function POST(request: Request) {
     }
   }
 
-  // ─── 4. Build Initial Message Context ────────────────────────────────────────
-  const memoryContext = await buildMemoryContext(user.id, message).catch(() => '');
-  const systemPromptWithMemory = SYSTEM_PROMPT + memoryContext;
+  // Resolve dynamic provider and model config from database profile
+  let provider = aiManager.getProvider(activeProvider);
+  const allowedModels = aiManager.getAvailableModels(provider.id);
+  const defaultModel = provider.id === 'ollama' ? process.env.OLLAMA_MODEL || 'qwen3:4b' : process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  let model = activeModel;
 
-  const openaiMessages: ChatCompletionMessageParam[] = [
-    { role: 'system', content: systemPromptWithMemory },
+  if (!allowedModels.includes(model)) {
+    console.warn(
+      `[chat/route] Invalid saved model for provider ${provider.id}: ${model}. Falling back to ${defaultModel}.`
+    );
+    model = defaultModel;
+  }
+
+  // ─── 4. Build Initial Messages Context ───────────────────────────────
+  const memoryContext = await buildMemoryContext(user.id, message).catch(() => '');
+  
+  // Use a simplified, lightweight system prompt for local Ollama models to prevent context overload
+  const localSystemPrompt = `You are a helpful local AI assistant running on the user's own machine.
+- Always respond in the same language used by the user.
+- If the user writes in Latin-script Gujarati (e.g., "km che", "kem cho"), respond in Gujarati.
+- Never output Bengali text unless explicitly asked for Bengali.
+- Do not say you are offline, disconnected, or that you need to connect to a new server.
+- Do not ask the user to connect to any server or mention network status.
+- Keep responses concise and direct.`;
+  let currentSystemPrompt = provider.id === 'ollama' ? localSystemPrompt : SYSTEM_PROMPT;
+  let systemPromptWithMemory = currentSystemPrompt + memoryContext;
+
+  // Map history to our Unified message structure
+  const unifiedContents: UnifiedMessage[] = [
     ...history
       .slice(-20)
       .filter((m) => ['user', 'assistant'].includes(m.role))
       .map((m) => ({
-        role: m.role as 'user' | 'assistant',
+        role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
         content: m.content,
       })),
-    { role: 'user', content: message },
+    {
+      role: 'user',
+      content: message,
+    },
   ];
 
+  // Load registered tools definitions
+  const activeTools = getToolDefinitions();
+
   // ─── 5. Create & Return ReadableStream ──────────────────────────────────────
+  let isClosed = false;
+
   const stream = new ReadableStream({
     async start(controller) {
       const encoder = new TextEncoder();
 
       const send = (data: object | string) => {
-        const line = `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
-        controller.enqueue(encoder.encode(line));
+        if (isClosed) return;
+        try {
+          const line = `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
+          controller.enqueue(encoder.encode(line));
+        } catch (err) {
+          console.warn('[chat/route] Failed to enqueue chunk (client likely disconnected):', err);
+          isClosed = true;
+        }
       };
 
       send({ conversationId });
@@ -151,83 +192,134 @@ export async function POST(request: Request) {
         while (loopCount < maxLoops) {
           loopCount++;
 
-          // Call OpenAI Chat Completion with streaming and tools
-          const responseStream = await getOpenAIClient().chat.completions.create({
-            model: 'gpt-4o-mini',
-            messages: openaiMessages,
-            tools: getToolDefinitions(),
-            tool_choice: 'auto',
-            stream: true,
-            temperature: 0.7,
-            max_tokens: 2048,
-          });
+          // Call provider stream completion. If Ollama reports the model is missing,
+          // try to query the local Ollama daemon for available models and retry once
+          // using the first available model. This prevents hard failures when a
+          // user's saved model isn't pulled locally.
+          let responseStream;
+          let attemptedModel = model;
+          let didRetryWithAlternateModel = false;
+
+          try {
+            responseStream = await provider.generateContentStream(unifiedContents, {
+              model: attemptedModel,
+              systemInstruction: systemPromptWithMemory,
+              tools: activeTools,
+              temperature: 0.7,
+              maxTokens: 2048,
+            });
+          } catch (genErr: any) {
+            const errMsg = genErr?.message || String(genErr);
+
+            const isOllamaConnectionError =
+              provider.id === 'ollama' && (
+                errMsg.includes('Unable to connect to Ollama') ||
+                errMsg.includes('fetch failed') ||
+                errMsg.includes('timeout') ||
+                errMsg.includes('aborted') ||
+                errMsg.includes('ECONNREFUSED')
+              );
+
+            if (isOllamaConnectionError && !didRetryWithAlternateModel) {
+              console.warn('[chat/route] Ollama is offline. Falling back to Gemini.');
+              provider = aiManager.getProvider('gemini');
+              attemptedModel = 'gemini-2.5-flash';
+              didRetryWithAlternateModel = true;
+              currentSystemPrompt = SYSTEM_PROMPT;
+              systemPromptWithMemory = currentSystemPrompt + memoryContext;
+
+              send({
+                content: `\n\n*[Info] Local Ollama is offline. Falling back to Google Gemini (${attemptedModel})...*\n\n`,
+              });
+
+              responseStream = await provider.generateContentStream(unifiedContents, {
+                model: attemptedModel,
+                systemInstruction: systemPromptWithMemory,
+                tools: activeTools,
+                temperature: 0.7,
+                maxTokens: 2048,
+              });
+            } else if (provider.id === 'ollama' && /not found|404|model\s+'?\w+/i.test(errMsg) && !didRetryWithAlternateModel) {
+              try {
+                const baseUrl = process.env.OLLAMA_URL || 'http://localhost:11434';
+                const modelsRes = await fetch(`${baseUrl}/v1/models`);
+                if (modelsRes.ok) {
+                  const modelsJson = await modelsRes.json().catch(() => null);
+                  const items = Array.isArray(modelsJson)
+                    ? modelsJson
+                    : Array.isArray(modelsJson?.data)
+                    ? modelsJson.data
+                    : [];
+                  const candidates: string[] = items
+                    .map((m: any) => m.id || m.model || m.name || (typeof m === 'string' ? m : null))
+                    .filter(Boolean);
+
+                  if (candidates.length > 0) {
+                    const fallback = candidates[0];
+                    didRetryWithAlternateModel = true;
+                    attemptedModel = fallback;
+
+                    send({ content: `\n\n[Info] Model "${model}" not found on Ollama. Falling back to available model "${fallback}" and retrying...\n\n` });
+
+                    responseStream = await provider.generateContentStream(unifiedContents, {
+                      model: attemptedModel,
+                      systemInstruction: systemPromptWithMemory,
+                      tools: activeTools,
+                      temperature: 0.7,
+                      maxTokens: 2048,
+                    });
+                  } else {
+                    throw genErr;
+                  }
+                } else {
+                  throw genErr;
+                }
+              } catch (fallbackErr) {
+                throw genErr;
+              }
+            } else {
+              throw genErr;
+            }
+          }
 
           let currentResponseText = '';
-          interface TempToolCall {
-            id: string;
-            name: string;
-            arguments: string;
-          }
-          const toolCallsMap = new Map<number, TempToolCall>();
+          const toolCalls: UnifiedFunctionCall[] = [];
 
           for await (const chunk of responseStream) {
-            const choice = chunk.choices[0];
-            const delta = choice?.delta;
-
             // Stream text content delta back to browser in real-time
-            if (delta?.content) {
-              currentResponseText += delta.content;
-              fullContent += delta.content;
-              send({ content: delta.content });
+            if (chunk.content) {
+              currentResponseText += chunk.content;
+              fullContent += chunk.content;
+              send({ content: chunk.content });
             }
 
-            // Accumulate tool call deltas
-            if (delta?.tool_calls) {
-              for (const tcDelta of delta.tool_calls) {
-                const index = tcDelta.index;
-                const existing = toolCallsMap.get(index);
-
-                if (!existing) {
-                  toolCallsMap.set(index, {
-                    id: tcDelta.id || '',
-                    name: tcDelta.function?.name || '',
-                    arguments: tcDelta.function?.arguments || '',
-                  });
-                } else {
-                  if (tcDelta.id) existing.id = tcDelta.id;
-                  if (tcDelta.function?.name) existing.name = tcDelta.function.name;
-                  if (tcDelta.function?.arguments) existing.arguments += tcDelta.function.arguments;
-                }
+            // Accumulate tool calls if model requested any
+            if (chunk.functionCalls) {
+              for (const call of chunk.functionCalls) {
+                toolCalls.push(call);
               }
             }
 
-            // Keep track of token usage if reported
-            if (chunk.usage) {
-              promptTokens += chunk.usage.prompt_tokens;
-              completionTokens += chunk.usage.completion_tokens;
+            // Track tokens usage metrics
+            if (chunk.promptTokens) {
+              promptTokens = chunk.promptTokens;
+            }
+            if (chunk.completionTokens) {
+              completionTokens = chunk.completionTokens;
             }
           }
 
-          const toolCalls = Array.from(toolCallsMap.values());
-
           if (toolCalls.length === 0) {
-            // No tool calls requested by the model — we are finished!
+            // No function calls — final response completed
             break;
           }
 
-          // OpenAI requested one or more tool calls.
-          // Add the assistant's tool call message to history
-          openaiMessages.push({
+          // Provider requested one or more tool calls.
+          // Add the model's tool calls to the contents list
+          unifiedContents.push({
             role: 'assistant',
-            content: currentResponseText || null,
-            tool_calls: toolCalls.map((tc) => ({
-              id: tc.id,
-              type: 'function',
-              function: {
-                name: tc.name,
-                arguments: tc.arguments,
-              },
-            })),
+            content: currentResponseText,
+            functionCalls: toolCalls,
           });
 
           // Save assistant message placeholder containing tool calls to database
@@ -247,17 +339,12 @@ export async function POST(request: Request) {
             console.warn('[chat/route] Failed to save tool-request message:', dbErr);
           }
 
-          // Process tool calls in parallel or sequence
-          for (const tc of toolCalls) {
-            let parsedArgs: Record<string, unknown> = {};
-            try {
-              parsedArgs = JSON.parse(tc.arguments || '{}');
-            } catch {
-              parsedArgs = {};
-            }
+          const functionResponseParts: UnifiedFunctionResponse[] = [];
 
-            // 1. Stream tool calling status to the client (rendered inside the message bubble as markdown)
-            const callingIndicator = `\n\n🔧 **Calling tool:** \`${tc.name}\` with arguments: \`${JSON.stringify(parsedArgs)}\`...\n`;
+          // Process tool calls
+          for (const tc of toolCalls) {
+            // 1. Stream tool calling status to the client
+            const callingIndicator = `\n\n🔧 **Calling tool:** \`${tc.name}\` with arguments: \`${JSON.stringify(tc.args)}\`...\n`;
             send({ content: callingIndicator });
             fullContent += callingIndicator;
 
@@ -269,7 +356,7 @@ export async function POST(request: Request) {
                   data: {
                     messageId: dbAssistantMessageId,
                     toolName: tc.name,
-                    toolInput: tc.arguments,
+                    toolInput: JSON.stringify(tc.args),
                     status: 'RUNNING',
                   },
                 });
@@ -280,7 +367,7 @@ export async function POST(request: Request) {
             }
 
             // 2. Execute the tool
-            const toolResult = await executeTool(tc.name, parsedArgs);
+            const toolResult = await executeTool(tc.name, tc.args);
 
             // 3. Stream tool completion results to the client
             const resultIndicator = `\n⏮️ **Tool Result:**\n\`\`\`json\n${toolResult.output}\n\`\`\`\n\n`;
@@ -302,18 +389,36 @@ export async function POST(request: Request) {
               }
             }
 
-            // 4. Feed the tool result back into the OpenAI messages history
-            openaiMessages.push({
-              role: 'tool',
-              tool_call_id: tc.id,
-              content: toolResult.output,
+            // Parse response string to pass a structured JSON object to functionResponse
+            let resultObj: any;
+            try {
+              resultObj = JSON.parse(toolResult.output);
+            } catch {
+              resultObj = { result: toolResult.output };
+            }
+
+            // Add functionResponse part
+            functionResponseParts.push({
+              name: tc.name,
+              response: resultObj,
             });
           }
+
+          // 4. Feed the tool results back into the message contents
+          unifiedContents.push({
+            role: 'user',
+            functionResponses: functionResponseParts,
+          });
         }
 
         // Loop finished. Signal stream completion
         send('[DONE]');
-        controller.close();
+        if (!isClosed) {
+          try {
+            controller.close();
+          } catch {}
+          isClosed = true;
+        }
 
         // ─── Save Assistant Message & Log Usage (after stream completes) ───
         try {
@@ -333,12 +438,15 @@ export async function POST(request: Request) {
               },
             });
 
-            // Log token usage
+            // Log token usage for analytics using active provider metrics
             if (promptTokens > 0 || completionTokens > 0) {
               const totalTokens = promptTokens + completionTokens;
-              const cost =
-                (promptTokens / 1_000_000) * 0.15 +
-                (completionTokens / 1_000_000) * 0.6;
+
+              // Calculate cost estimate (fallback for Ollama is $0.00 since it is free/local!)
+              const isGemini = provider.id === 'gemini';
+              const cost = isGemini
+                ? (promptTokens / 1_000_000) * 0.075 + (completionTokens / 1_000_000) * 0.3
+                : 0.0;
 
               await prisma.aiLog.create({
                 data: {
@@ -346,7 +454,7 @@ export async function POST(request: Request) {
                   promptTokens,
                   completionTokens,
                   totalTokens,
-                  model: 'gpt-4o-mini',
+                  model: `${provider.name} (${model})`,
                   cost,
                 },
               });
@@ -361,11 +469,29 @@ export async function POST(request: Request) {
           console.warn('[chat/route] Memory extraction failed:', err)
         );
       } catch (error) {
-        console.error('[chat/route] OpenAI streaming error:', error);
-        send({ content: '\n\n*Error: Failed to generate response. Please try again.*' });
+        console.error('[chat/route] Stream execution error:', error);
+        let errMsg = error instanceof Error ? error.message : String(error);
+        if (provider.id === 'ollama' && (
+          errMsg.includes('Unable to connect to Ollama') ||
+          errMsg.includes('fetch failed') ||
+          errMsg.includes('timeout') ||
+          errMsg.includes('aborted') ||
+          errMsg.includes('ECONNREFUSED')
+        )) {
+          errMsg = 'Ollama is not running. Please start the Ollama server or choose another AI provider.';
+        }
+        send({ content: `\n\n*Error (${provider.name}): ${errMsg}*` });
         send('[DONE]');
-        controller.close();
+        if (!isClosed) {
+          try {
+            controller.close();
+          } catch {}
+          isClosed = true;
+        }
       }
+    },
+    cancel() {
+      isClosed = true;
     },
   });
 
