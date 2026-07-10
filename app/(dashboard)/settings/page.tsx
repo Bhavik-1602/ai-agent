@@ -14,7 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Check, Loader2, Cpu, Settings2, Sliders, AlertTriangle } from 'lucide-react';
 
-const OLLAMA_MODELS = ['qwen3:1b', 'qwen3:4b', 'qwen3:8b', 'gemma3:4b', 'llama3', 'mistral'];
+const OLLAMA_MODELS = ['qwen3:4b',"gemma3:1b", 'qwen3:8b', 'gemma3:4b', 'llama3', 'mistral'];
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
 
 export default function SettingsPage() {

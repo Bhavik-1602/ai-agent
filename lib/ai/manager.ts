@@ -63,7 +63,7 @@ class AIProviderManager {
     }
     
     // Default Gemini model
-    return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+   return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   }
 
   /**
@@ -72,7 +72,7 @@ class AIProviderManager {
   getAvailableModels(providerId: string): string[] {
     const id = providerId.toLowerCase();
     if (id === 'ollama') {
-      return ['qwen3:1b', 'qwen3:4b', 'qwen3:8b', 'gemma3:4b', 'llama3', 'mistral'];
+      return ['qwen3:4b', 'qwen3:8b','gemma3:1b', 'gemma3:4b', 'llama3', 'mistral'];
     }
     if (id === 'gemini') {
       return ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
