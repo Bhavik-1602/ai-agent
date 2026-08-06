@@ -14,17 +14,27 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Check, Loader2, Cpu, Settings2, Sliders, AlertTriangle } from 'lucide-react';
 
-const OLLAMA_MODELS = ['qwen3:4b',"gemma3:1b", 'qwen3:8b', 'gemma3:4b', 'llama3', 'mistral'];
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
+const PROVIDER_MODELS: Record<string, string[]> = {
+  gemini: ['gemini-2.0-flash', 'gemini-2.5-pro'],
+  ollama: ['qwen2.5:0.5b', 'qwen2.5:3b', 'llama3:8b', 'gemma2:2b', 'qwen3:1b'],
+};
 
 export default function SettingsPage() {
-  const [provider, setProvider] = React.useState<'gemini' | 'ollama'>('gemini');
-  const [model, setModel] = React.useState<string>('gemini-2.5-flash');
+  const [provider, setProvider] = React.useState<string>('gemini');
+  const [model, setModel] = React.useState<string>('gemini-2.0-flash');
   
   const [isFetching, setIsFetching] = React.useState(true);
   const [isSaving, setIsSaving] = React.useState(false);
   const [saveSuccess, setSaveSuccess] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  const handleProviderChange = (newProvider: string) => {
+    setProvider(newProvider);
+    const models = PROVIDER_MODELS[newProvider] || [];
+    if (models.length > 0) {
+      setModel(models[0]);
+    }
+  };
 
   // 1. Fetch current settings on mount
   React.useEffect(() => {
@@ -35,7 +45,7 @@ export default function SettingsPage() {
         const data = await res.json();
         
         setProvider(data.provider || 'gemini');
-        setModel(data.model || 'gemini-2.5-flash');
+        setModel(data.model || 'gemini-2.0-flash');
       } catch (err) {
         console.error(err);
         setErrorMsg('Could not fetch active settings from the database.');
@@ -46,17 +56,7 @@ export default function SettingsPage() {
     loadSettings();
   }, []);
 
-  // 2. Set default model when provider changes
-  const handleProviderChange = (p: 'gemini' | 'ollama') => {
-    setProvider(p);
-    if (p === 'gemini') {
-      setModel(GEMINI_MODELS[0]);
-    } else {
-      setModel(OLLAMA_MODELS[0]);
-    }
-  };
-
-  // 3. Save settings to DB
+  // 2. Save settings to DB
   const handleSave = async () => {
     setIsSaving(true);
     setSaveSuccess(false);
@@ -100,7 +100,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Configure default AI models, API provider endpoints, and response formatting.
+            Configure Google Gemini API cloud models and response formatting.
           </p>
         </div>
 
@@ -119,40 +119,21 @@ export default function SettingsPage() {
               <CardTitle className="text-lg">AI Provider Configuration</CardTitle>
             </div>
             <CardDescription>
-              Select your active model provider. Gemini runs in the cloud, while Ollama hosts models locally on your machine.
+              Configure the active AI Provider and corresponding Model for generating agent responses.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6 pt-6">
-            {/* Provider Switcher */}
+            {/* Provider Dropdown */}
             <div className="space-y-2">
-              <label className="text-sm font-medium leading-none">Active AI Provider</label>
-              <div className="grid grid-cols-2 gap-4">
-                {/* Gemini Option */}
-                <button
-                  onClick={() => handleProviderChange('gemini')}
-                  className={`flex flex-col items-start gap-1 rounded-xl border p-4 text-left transition-all cursor-pointer ${
-                    provider === 'gemini'
-                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                      : 'border-border hover:bg-muted/40'
-                  }`}
-                >
-                  <span className="font-semibold text-sm">Google Gemini</span>
-                  <span className="text-xs text-muted-foreground">Cloud-hosted, fast, and feature-rich</span>
-                </button>
-
-                {/* Ollama Option */}
-                <button
-                  onClick={() => handleProviderChange('ollama')}
-                  className={`flex flex-col items-start gap-1 rounded-xl border p-4 text-left transition-all cursor-pointer ${
-                    provider === 'ollama'
-                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                      : 'border-border hover:bg-muted/40'
-                  }`}
-                >
-                  <span className="font-semibold text-sm">Ollama Local</span>
-                  <span className="text-xs text-muted-foreground">Run models locally on your system offline</span>
-                </button>
-              </div>
+              <label className="text-sm font-medium leading-none">AI Provider</label>
+              <select
+                value={provider}
+                onChange={(e) => handleProviderChange(e.target.value)}
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+              >
+                <option value="gemini">Google Gemini (Cloud)</option>
+                <option value="ollama">Ollama (Local)</option>
+              </select>
             </div>
 
             {/* Model Dropdown */}
@@ -161,7 +142,7 @@ export default function SettingsPage() {
                 <label className="text-sm font-medium leading-none">AI Model</label>
                 <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                   <Cpu className="h-3.5 w-3.5" />
-                  {provider === 'gemini' ? 'Gemini API' : 'Local Ollama API'}
+                  {provider === 'ollama' ? 'Ollama Local Daemon' : 'Gemini API Cloud'}
                 </span>
               </div>
               
@@ -170,37 +151,24 @@ export default function SettingsPage() {
                 onChange={(e) => setModel(e.target.value)}
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {provider === 'gemini'
-                  ? GEMINI_MODELS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))
-                  : OLLAMA_MODELS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
+                {(PROVIDER_MODELS[provider] || []).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
               </select>
               <p className="text-xs text-muted-foreground">
-                {provider === 'ollama'
-                  ? '⚠️ Make sure the model is pulled locally via "ollama run <model-name>" before using it.'
-                  : 'Requires your GEMINI_API_KEY environment variable to be correctly set.'}
+                {provider === 'ollama' ? (
+                  <>
+                    Requires a local Ollama server running at <code className="font-mono bg-muted px-1 rounded">http://127.0.0.1:11434</code>. Pull models locally with <code className="font-mono bg-muted px-1 rounded">ollama pull &lt;model&gt;</code>.
+                  </>
+                ) : (
+                  <>
+                    Requires your <code className="font-mono bg-muted px-1 rounded">GEMINI_API_KEY</code> environment variable to be correctly set inside the <code className="font-mono bg-muted px-1 rounded">.env.local</code> configuration file.
+                  </>
+                )}
               </p>
             </div>
-
-            {/* Local Server Note (Ollama) */}
-            {provider === 'ollama' && (
-              <div className="rounded-lg border border-border bg-muted/30 p-4 text-xs space-y-1">
-                <div className="font-semibold flex items-center gap-1.5">
-                  <Sliders className="h-3.5 w-3.5" />
-                  Ollama Local Configuration
-                </div>
-                <p className="text-muted-foreground">
-                  By default, the application connects to the local Ollama daemon at <code className="font-mono bg-muted px-1 rounded">http://localhost:11434</code>. You can change this endpoint by setting the <code className="font-mono bg-muted px-1 rounded">OLLAMA_URL</code> environment variable.
-                </p>
-              </div>
-            )}
 
             {/* Save Button */}
             <div className="border-t border-border/30 pt-4 flex items-center justify-between">

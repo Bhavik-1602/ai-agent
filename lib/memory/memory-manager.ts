@@ -108,8 +108,11 @@ AI: ${aiResponse.slice(0, 500)}
 
 ## Output (JSON only):`;
 
+    if (!process.env.GEMINI_API_KEY) {
+      throw new Error('GEMINI_API_KEY not configured.');
+    }
     const response = await getGeminiClient().models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-2.0-flash',
       contents: extractionPrompt,
       config: {
         responseMimeType: 'application/json',

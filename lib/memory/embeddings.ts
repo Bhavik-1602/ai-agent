@@ -49,6 +49,9 @@ const MIN_SIMILARITY = 0.75;
  * Converts a string of text into a 768-dimension float array.
  */
 export async function generateEmbedding(text: string): Promise<number[]> {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY not configured.');
+  }
   const response = await getGeminiClient().models.embedContent({
     model: EMBEDDING_MODEL,
     contents: text.replace(/\n/g, ' '),

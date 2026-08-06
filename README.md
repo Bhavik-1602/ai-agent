@@ -20,7 +20,7 @@ This application provides a premium chat experience similar to ChatGPT/Claude se
     *   **Calculator**: Mathematical expression evaluation.
     *   **Notes**: Read/write note utilities.
 *   **🔄 Seamless Ollama-to-Gemini Fallback**:
-    *   If you select Ollama as your provider but your local Ollama server is offline, the chat engine catches the connection failure and automatically reroutes your prompts to **Google Gemini (`gemini-2.5-flash`)** in the background, showing a friendly inline notice:
+    *   If you select Ollama as your provider but your local Ollama server is offline, the chat engine catches the connection failure and automatically reroutes your prompts to **Google Gemini (`gemini-2.0-flash`)** in the background, showing a friendly inline notice:
         `[Info] Local Ollama is offline. Falling back to Google Gemini...`
     *   Settings saving is non-blocking when Ollama is offline, allowing you to configure local models anytime.
 *   **🗑️ Cascading History Deletion**:

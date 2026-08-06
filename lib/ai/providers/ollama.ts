@@ -17,8 +17,8 @@ export class OllamaProvider extends AIProvider {
     messages: UnifiedMessage[],
     config: ProviderConfig
   ): Promise<AsyncIterable<StreamChunk>> {
-    const baseUrl = process.env.OLLAMA_URL || 'http://localhost:11434';
-    const model = config.model || process.env.OLLAMA_MODEL || 'qwen3:4b';
+    const baseUrl = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+    const model = config.model || process.env.OLLAMA_MODEL || 'qwen2.5:3b';
 
     // 1. Map messages to Ollama format
     const ollamaMessages = messages.map((m) => {
@@ -75,6 +75,8 @@ export class OllamaProvider extends AIProvider {
           messages: ollamaMessages,
           options: {
             temperature: config.temperature ?? 0.7,
+            num_predict: 150, // Keep receptionist answers concise and fast
+            num_ctx: 1024,    // Minimize RAM consumption and context evaluation latency
           },
           stream: true,
         }),
@@ -97,15 +99,24 @@ Original Error: ${err?.message || err}`
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
 
-      if (errText.includes('out of memory')) {
+      const isOutOfMemory =
+        errText.includes('out of memory') ||
+        errText.includes('failed to allocate') ||
+        errText.includes('unable to allocate') ||
+        errText.includes('mem_buffer') ||
+        errText.includes('0xc0000409') ||
+        errText.includes('exit status 1');
+
+      if (isOutOfMemory) {
         throw new Error(`
-Your GPU does not have enough VRAM to load this model.
+Your computer does not have enough free RAM/VRAM to load this model.
+
+Since you are running on an 8 GB RAM laptop, loading larger models like "qwen2.5:3b" can crash your local Ollama daemon if there is not enough free memory.
 
 Solutions:
-1. Use a smaller model (gemma3:1b)
-2. Run Ollama on CPU
-3. Close GPU-intensive applications
-4. Upgrade to a GPU with more VRAM
+1. Close other heavy applications (e.g. Google Chrome tabs, Photoshop, games) to free up RAM.
+2. Use a smaller model like "qwen2.5:0.5b" (only ~350MB file size), which runs extremely fast on 8 GB systems and fully supports English, Gujarati, and Hindi.
+3. Pull the smaller model by running "ollama run qwen2.5:0.5b" in your terminal, then select it in settings!
 `);
       }
 

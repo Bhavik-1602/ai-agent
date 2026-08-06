@@ -30,9 +30,12 @@ export async function GET() {
       },
     });
 
+    const activeProvider = profile?.activeProvider || 'gemini';
+    const activeModel = profile?.activeModel || (activeProvider === 'ollama' ? (process.env.OLLAMA_MODEL || 'qwen2.5:3b') : (process.env.GEMINI_MODEL || 'gemini-2.0-flash'));
+
     return NextResponse.json({
-      provider: profile?.activeProvider || 'gemini',
-      model: profile?.activeModel || 'gemini-2.5-flash',
+      provider: activeProvider,
+      model: activeModel,
     });
   } catch (err) {
     console.error('[settings/api] GET failed:', err);
@@ -51,8 +54,12 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
-    const { provider, model } = body;
+    const body: unknown = await request.json();
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
+
+    const { provider, model } = body as { provider: string; model: string };
 
     if (typeof provider !== 'string' || typeof model !== 'string') {
       return NextResponse.json({ error: 'Invalid settings fields' }, { status: 400 });
@@ -61,44 +68,15 @@ export async function POST(request: Request) {
     // Validate that the provider is supported
     const allowedProviders = ['gemini', 'ollama'];
     if (!allowedProviders.includes(provider.toLowerCase())) {
-      return NextResponse.json({ error: `Provider "${provider}" is not supported.` }, { status: 400 });
+      return NextResponse.json({ error: `Invalid provider "${provider}". Only Gemini and Ollama are supported.` }, { status: 400 });
     }
 
     // Validate model is supported by provider
-    let allowedModels = aiManager.getAvailableModels(provider);
-
-    // For Ollama, try to query the local Ollama daemon models
-    if (provider.toLowerCase() === 'ollama') {
-      try {
-        const baseUrl = process.env.OLLAMA_URL || 'http://localhost:11434';
-        const res = await fetch(`${baseUrl}/v1/models`).catch(() => null);
-        if (res && res.ok) {
-          const modelsJson = await res.json().catch(() => null);
-          const items = Array.isArray(modelsJson)
-            ? modelsJson
-            : Array.isArray(modelsJson?.data)
-            ? modelsJson.data
-            : [];
-          if (items.length > 0) {
-            const names = items
-              .map((m: any) => m.id || m.model || m.name || (typeof m === 'string' ? m : null))
-              .filter(Boolean) as string[];
-            if (names.length > 0) {
-              allowedModels = names;
-            }
-          }
-        }
-      } catch (err) {
-        // Ignored, fallback to static models validation below
-      }
-    }
-
-    // Fallback: if model is not in allowedModels, check if it's in our static allowed models list
-    const staticModels = aiManager.getAvailableModels(provider);
-    const isValidModel = allowedModels.includes(model) || staticModels.includes(model);
+    const allowedModels = aiManager.getAvailableModels(provider);
+    const isValidModel = allowedModels.includes(model);
 
     if (!isValidModel) {
-      return NextResponse.json({ error: `Model "${model}" is not available for provider "${provider}". If using Ollama, pull or run the model locally (e.g. \"ollama pull ${model}\" or \"ollama run ${model}\").` }, { status: 400 });
+      return NextResponse.json({ error: `Model "${model}" is not available for provider "${provider}".` }, { status: 400 });
     }
 
     // Update settings in database

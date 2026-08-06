@@ -25,7 +25,7 @@ model Profile {
   avatarUrl     String?        @map("avatar_url")
   role          Role           @default(USER)
   activeProvider String        @default("gemini") @map("active_provider")
-  activeModel    String        @default("gemini-2.5-flash") @map("active_model")
+  activeModel    String        @default("gemini-2.0-flash") @map("active_model")
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
   
@@ -38,11 +38,13 @@ model Profile {
 }
 
 model Conversation {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  title     String
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  title         String
+  language      String    @default("english")
+  languageLocked Boolean   @default(false) @map("language_locked")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
   profile  Profile   @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages Message[]

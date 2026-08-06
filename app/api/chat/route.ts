@@ -7,7 +7,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { aiManager } from '@/lib/ai/manager';
-import { SYSTEM_PROMPT } from '@/lib/gemini/system-prompt';
+import { getSystemPrompt, detectLanguage, ConversationState, SupportedLanguage } from '@/lib/ai/language-detector';
 import { prisma } from '@/lib/prisma';
 import { buildMemoryContext, extractAndStoreMemory } from '@/lib/memory/memory-manager';
 import { getToolDefinitions, executeTool } from '@/lib/tools/registry';
@@ -66,9 +66,11 @@ export async function POST(request: Request) {
   // ─── 3. Create or Retrieve Conversation ─────────────────────────────────────
   let conversationId = existingConversationId;
   let activeProvider = 'gemini';
-  let activeModel = 'gemini-2.5-flash';
-  console.log('Provider:', activeProvider);
-  console.log('Model:', activeModel);
+  let activeModel = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+  const conversationState: ConversationState = {
+    language: 'english',
+    languageLocked: false,
+  };
 
   try {
     // Ensure profile row exists for first-time users
@@ -80,27 +82,60 @@ export async function POST(request: Request) {
         email: user.email ?? '',
         displayName: (user.user_metadata?.full_name as string) ?? null,
         avatarUrl: (user.user_metadata?.avatar_url as string) ?? null,
+        activeProvider: 'gemini',
+        activeModel: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
       },
     });
-    activeProvider = profile.activeProvider;
-    activeModel = profile.activeModel;
+    activeProvider = profile.activeProvider || 'gemini';
+    activeModel = profile.activeModel || process.env.GEMINI_MODEL || 'gemini-2.0-flash';
 
     if (!conversationId) {
       const conversation = await prisma.conversation.create({
         data: {
           userId: user.id,
           title: generateTitle(message),
+          language: 'english',
+          languageLocked: false,
         },
       });
       conversationId = conversation.id;
     } else {
       const existing = await prisma.conversation.findUnique({
         where: { id: conversationId, userId: user.id },
+        select: {
+          id: true,
+          userId: true,
+          title: true,
+          language: true,
+          languageLocked: true,
+        },
       });
       if (!existing) {
         return NextResponse.json({ error: 'Conversation not found' }, { status: 404 });
       }
+      conversationState.language = (existing.language as SupportedLanguage) || 'english';
+      conversationState.languageLocked = existing.languageLocked || false;
     }
+
+    // Run language detection
+    const detectedLanguage = detectLanguage(message, conversationState);
+    conversationState.language = detectedLanguage;
+
+    console.log('[Language Detection]', {
+      input: message,
+      detectedLanguage,
+      sessionLanguage: conversationState.language,
+      languageLocked: conversationState.languageLocked
+    });
+
+    // Update conversation state in DB
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        language: conversationState.language,
+        languageLocked: conversationState.languageLocked,
+      },
+    });
 
     // Save the User Message
     await prisma.message.create({
@@ -117,10 +152,13 @@ export async function POST(request: Request) {
     }
   }
 
+  console.log('Provider:', activeProvider);
+  console.log('Model:', activeModel);
+
   // Resolve dynamic provider and model config from database profile
-  let provider = aiManager.getProvider(activeProvider);
+  let provider = aiManager.getProvider('gemini');
   const allowedModels = aiManager.getAvailableModels(provider.id);
-  const defaultModel = provider.id === 'ollama' ? process.env.OLLAMA_MODEL || 'qwen3:4b' : process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const defaultModel = 'gemini-2.0-flash';
   let model = activeModel;
 
   if (!allowedModels.includes(model)) {
@@ -131,23 +169,19 @@ export async function POST(request: Request) {
   }
 
   // ─── 4. Build Initial Messages Context ───────────────────────────────
-  const memoryContext = await buildMemoryContext(user.id, message).catch(() => '');
+  const enableLTM = process.env.ENABLE_LTM === 'true';
+  const memoryContext = enableLTM
+    ? await buildMemoryContext(user.id, message).catch(() => '')
+    : '';
   
-  // Use a simplified, lightweight system prompt for local Ollama models to prevent context overload
-  const localSystemPrompt = `You are a helpful local AI assistant running on the user's own machine.
-- Always respond in the same language used by the user.
-- If the user writes in Latin-script Gujarati (e.g., "km che", "kem cho"), respond in Gujarati.
-- Never output Bengali text unless explicitly asked for Bengali.
-- Do not say you are offline, disconnected, or that you need to connect to a new server.
-- Do not ask the user to connect to any server or mention network status.
-- Keep responses concise and direct.`;
-  let currentSystemPrompt = provider.id === 'ollama' ? localSystemPrompt : SYSTEM_PROMPT;
-  let systemPromptWithMemory = currentSystemPrompt + memoryContext;
+  // Use dynamically generated receptionist system prompt based on conversation language
+  const currentSystemPrompt = getSystemPrompt(conversationState.language);
+  let systemPromptWithMemory = currentSystemPrompt + (memoryContext ? '\n' + memoryContext : '');
 
   // Map history to our Unified message structure
   const unifiedContents: UnifiedMessage[] = [
     ...history
-      .slice(-20)
+      .slice(-10)
       .filter((m) => ['user', 'assistant'].includes(m.role))
       .map((m) => ({
         role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
@@ -200,87 +234,13 @@ export async function POST(request: Request) {
           let attemptedModel = model;
           let didRetryWithAlternateModel = false;
 
-          try {
-            responseStream = await provider.generateContentStream(unifiedContents, {
-              model: attemptedModel,
-              systemInstruction: systemPromptWithMemory,
-              tools: activeTools,
-              temperature: 0.7,
-              maxTokens: 2048,
-            });
-          } catch (genErr: any) {
-            const errMsg = genErr?.message || String(genErr);
-
-            const isOllamaConnectionError =
-              provider.id === 'ollama' && (
-                errMsg.includes('Unable to connect to Ollama') ||
-                errMsg.includes('fetch failed') ||
-                errMsg.includes('timeout') ||
-                errMsg.includes('aborted') ||
-                errMsg.includes('ECONNREFUSED')
-              );
-
-            if (isOllamaConnectionError && !didRetryWithAlternateModel) {
-              console.warn('[chat/route] Ollama is offline. Falling back to Gemini.');
-              provider = aiManager.getProvider('gemini');
-              attemptedModel = 'gemini-2.5-flash';
-              didRetryWithAlternateModel = true;
-              currentSystemPrompt = SYSTEM_PROMPT;
-              systemPromptWithMemory = currentSystemPrompt + memoryContext;
-
-              send({
-                content: `\n\n*[Info] Local Ollama is offline. Falling back to Google Gemini (${attemptedModel})...*\n\n`,
-              });
-
-              responseStream = await provider.generateContentStream(unifiedContents, {
-                model: attemptedModel,
-                systemInstruction: systemPromptWithMemory,
-                tools: activeTools,
-                temperature: 0.7,
-                maxTokens: 2048,
-              });
-            } else if (provider.id === 'ollama' && /not found|404|model\s+'?\w+/i.test(errMsg) && !didRetryWithAlternateModel) {
-              try {
-                const baseUrl = process.env.OLLAMA_URL || 'http://localhost:11434';
-                const modelsRes = await fetch(`${baseUrl}/v1/models`);
-                if (modelsRes.ok) {
-                  const modelsJson = await modelsRes.json().catch(() => null);
-                  const items = Array.isArray(modelsJson)
-                    ? modelsJson
-                    : Array.isArray(modelsJson?.data)
-                    ? modelsJson.data
-                    : [];
-                  const candidates: string[] = items
-                    .map((m: any) => m.id || m.model || m.name || (typeof m === 'string' ? m : null))
-                    .filter(Boolean);
-
-                  if (candidates.length > 0) {
-                    const fallback = candidates[0];
-                    didRetryWithAlternateModel = true;
-                    attemptedModel = fallback;
-
-                    send({ content: `\n\n[Info] Model "${model}" not found on Ollama. Falling back to available model "${fallback}" and retrying...\n\n` });
-
-                    responseStream = await provider.generateContentStream(unifiedContents, {
-                      model: attemptedModel,
-                      systemInstruction: systemPromptWithMemory,
-                      tools: activeTools,
-                      temperature: 0.7,
-                      maxTokens: 2048,
-                    });
-                  } else {
-                    throw genErr;
-                  }
-                } else {
-                  throw genErr;
-                }
-              } catch (fallbackErr) {
-                throw genErr;
-              }
-            } else {
-              throw genErr;
-            }
-          }
+          responseStream = await provider.generateContentStream(unifiedContents, {
+            model: attemptedModel,
+            systemInstruction: systemPromptWithMemory,
+            tools: activeTools,
+            temperature: 0.7,
+            maxTokens: 2048,
+          });
 
           let currentResponseText = '';
           const toolCalls: UnifiedFunctionCall[] = [];
@@ -442,11 +402,8 @@ export async function POST(request: Request) {
             if (promptTokens > 0 || completionTokens > 0) {
               const totalTokens = promptTokens + completionTokens;
 
-              // Calculate cost estimate (fallback for Ollama is $0.00 since it is free/local!)
-              const isGemini = provider.id === 'gemini';
-              const cost = isGemini
-                ? (promptTokens / 1_000_000) * 0.075 + (completionTokens / 1_000_000) * 0.3
-                : 0.0;
+              // Calculate cost estimate using Gemini standard rates
+              const cost = (promptTokens / 1_000_000) * 0.075 + (completionTokens / 1_000_000) * 0.3;
 
               await prisma.aiLog.create({
                 data: {
@@ -465,20 +422,26 @@ export async function POST(request: Request) {
         }
 
         // ─── Extract & Store Long-Term Memories ────────────────────────────
-        extractAndStoreMemory(user.id, message, fullContent).catch((err) =>
-          console.warn('[chat/route] Memory extraction failed:', err)
-        );
+        if (enableLTM) {
+          extractAndStoreMemory(user.id, message, fullContent).catch((err) =>
+            console.warn('[chat/route] Memory extraction failed:', err)
+          );
+        }
       } catch (error) {
-        console.error('[chat/route] Stream execution error:', error);
         let errMsg = error instanceof Error ? error.message : String(error);
-        if (provider.id === 'ollama' && (
-          errMsg.includes('Unable to connect to Ollama') ||
-          errMsg.includes('fetch failed') ||
-          errMsg.includes('timeout') ||
-          errMsg.includes('aborted') ||
-          errMsg.includes('ECONNREFUSED')
-        )) {
-          errMsg = 'Ollama is not running. Please start the Ollama server or choose another AI provider.';
+
+        const isGeminiQuotaExceeded =
+          errMsg.includes('RESOURCE_EXHAUSTED') ||
+          errMsg.includes('429') ||
+          errMsg.includes('quota') ||
+          errMsg.includes('rate limit') ||
+          errMsg.includes('Too Many Requests');
+
+        if (isGeminiQuotaExceeded) {
+          errMsg = 'Gemini API rate limit exceeded (Google free tier quota reached). Please wait a few seconds before retrying.';
+          console.warn('[chat/route] Request rate limited: Google Gemini free-tier quota exceeded.');
+        } else {
+          console.error('[chat/route] Stream execution error:', error);
         }
         send({ content: `\n\n*Error (${provider.name}): ${errMsg}*` });
         send('[DONE]');

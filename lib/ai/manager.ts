@@ -28,10 +28,9 @@ class AIProviderManager {
    * Retrieves a specific registered AI provider by ID
    */
   getProvider(providerId: string): AIProvider {
-    const provider = this.providers.get(providerId.toLowerCase());
+    const provider = this.providers.get(providerId);
     if (!provider) {
-      console.warn(`[AIProviderManager] Provider "${providerId}" not found. Falling back to Google Gemini.`);
-      return this.providers.get('gemini')!;
+      throw new Error(`[AIProviderManager] Provider "${providerId}" not registered.`);
     }
     return provider;
   }
@@ -40,44 +39,29 @@ class AIProviderManager {
    * Retrieves the active AI provider based on process.env.AI_PROVIDER
    */
   getActiveProvider(): AIProvider {
-    const providerId = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
-    const provider = this.providers.get(providerId);
-    
-    if (!provider) {
-      // Graceful fallback to Gemini
-      console.warn(`[AIProviderManager] Provider "${providerId}" not found. Falling back to Google Gemini.`);
-      return this.providers.get('gemini')!;
-    }
-    
-    return provider;
+    const providerId = process.env.AI_PROVIDER || 'gemini';
+    return this.getProvider(providerId);
   }
 
   /**
    * Retrieves the active model identifier based on config
    */
   getActiveModel(): string {
-    const providerId = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
-    
+    const providerId = process.env.AI_PROVIDER || 'gemini';
     if (providerId === 'ollama') {
-      return process.env.OLLAMA_MODEL || 'qwen3:4b';
+      return process.env.OLLAMA_MODEL || 'qwen2.5:3b';
     }
-    
-    // Default Gemini model
-   return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    return process.env.GEMINI_MODEL || 'gemini-2.0-flash';
   }
 
   /**
    * Returns list of supported models per provider (used for settings UI)
    */
   getAvailableModels(providerId: string): string[] {
-    const id = providerId.toLowerCase();
-    if (id === 'ollama') {
-      return ['qwen3:4b', 'qwen3:8b','gemma3:1b', 'gemma3:4b', 'llama3', 'mistral'];
+    if (providerId === 'ollama') {
+      return ['qwen2.5:0.5b', 'qwen2.5:3b', 'llama3:8b', 'gemma2:2b', 'qwen3:1b'];
     }
-    if (id === 'gemini') {
-      return ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
-    }
-    return [];
+    return ['gemini-2.0-flash', 'gemini-2.5-pro'];
   }
 }
 

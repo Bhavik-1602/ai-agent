@@ -32,6 +32,7 @@ interface SidebarProps {
 export function Sidebar({ conversations }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
 
   // Sign out the user and redirect to login
@@ -50,6 +51,12 @@ export function Sidebar({ conversations }: SidebarProps) {
     
     if (!confirm('Are you sure you want to delete this conversation?')) return;
 
+    // Trigger the slide-out/fade-out animation
+    setDeletingId(conversationId);
+    
+    // Wait for the animation to complete
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
     try {
       const res = await fetch(`/api/chat/${conversationId}`, {
         method: 'DELETE',
@@ -63,10 +70,12 @@ export function Sidebar({ conversations }: SidebarProps) {
         }
       } else {
         alert('Failed to delete conversation.');
+        setDeletingId(null); // Reset state on error
       }
     } catch (err) {
       console.error('[sidebar] Failed to delete conversation:', err);
       alert('An error occurred while deleting the conversation.');
+      setDeletingId(null); // Reset state on error
     }
   };
 
@@ -105,8 +114,15 @@ export function Sidebar({ conversations }: SidebarProps) {
           ) : (
             conversations.map((conversation) => {
               const isActive = pathname === `/chat/${conversation.id}`;
+              const isDeleting = conversation.id === deletingId;
               return (
-                <div key={conversation.id} className="group relative flex items-center">
+                <div
+                  key={conversation.id}
+                  className={cn(
+                    "group relative flex items-center transition-all duration-300 ease-in-out overflow-hidden max-h-12 opacity-100",
+                    isDeleting && "max-h-0 opacity-0 -translate-x-4 pointer-events-none py-0 my-0"
+                  )}
+                >
                   <Link
                     href={`/chat/${conversation.id}`}
                     className={cn(
@@ -142,7 +158,7 @@ export function Sidebar({ conversations }: SidebarProps) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-sidebar-foreground">AI Assistant</p>
-            <p className="truncate text-[10px] text-sidebar-foreground/50">Powered by Gemini</p>
+            <p className="truncate text-[10px] text-sidebar-foreground/50">Powered by Google Gemini</p>
           </div>
           <Tooltip>
             <TooltipTrigger
